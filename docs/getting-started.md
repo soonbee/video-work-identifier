@@ -65,8 +65,8 @@ python pipeline/run_local.py experiments/smoke.yaml
 
 이 저장소에서 돌린 결과(MobileNetV3Large, `majority_vote` 판정)는 다음과 같습니다.
 
-- 등록한 영상 3개에서 만든 클립: 15개 모두 정답
-- 등록하지 않은 영상(`synth_cellauto`)의 클립: 5개 모두 오답. 무늬가 비슷한 `synth_life`로 착각했습니다. "가장 많이 가리킨 영상"만 보는 판정 방법의 한계입니다. [판정 로직 바꾸기](custom-inference.md)에서 고치는 방법을 다룹니다.
+- 등록한 영상 3개에서 만든 클립: 24개 모두 정답
+- 등록하지 않은 영상(`synth_cellauto`)의 클립: 8개 모두 오답. 무늬가 비슷한 `synth_life`로 착각했습니다. "가장 많이 가리킨 영상"만 보는 판정 방법의 한계입니다. [판정 로직 바꾸기](custom-inference.md)에서 고치는 방법을 다룹니다.
 
 ## 4. 공개 영화로 실험하기 (약 520 MB 다운로드)
 
@@ -80,10 +80,10 @@ python pipeline/run_local.py experiments/blender.yaml
 
 이 저장소에서 돌린 결과입니다(Apple Silicon 노트북, 영상 1개 확인에 약 0.35초).
 
-| 판정 방법 | 등록한 영상 (20개) | 등록하지 않은 영상 (11개) | 전체 |
+| 판정 방법 | 등록한 영상 (16개) | 등록하지 않은 영상 (9개) | 전체 |
 |---|---|---|---|
-| `predict/majority_vote.py` | 100% | 54.5% | 83.9% |
-| `predict/vote_with_distance.py` (설정 기본값) | 85.0% | 100% | 90.3% |
+| `predict/majority_vote.py` | 100% | 55.6% | 84.0% |
+| `predict/vote_with_distance.py` (설정 기본값) | 81.2% | 100% | 88.0% |
 
 ## 5. 파이프라인이 하는 일
 

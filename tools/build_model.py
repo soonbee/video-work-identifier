@@ -107,7 +107,15 @@ def main(argv=None):
             continue
         print(f"[build] {backbone} -> {dest} (dim={args.dim}, seed={args.seed})")
         model = build(backbone, args.dim, args.seed, args.input_size)
-        model.save(dest)  # TensorFlow SavedModel directory
+        # Keras 2.15 logs "Compiled the loaded model, but the compiled metrics have yet
+        # to be built" when saving a model that was never compiled. The model is for
+        # inference only, so silence the TF logger while saving.
+        tf_logger, level = tf.get_logger(), tf.get_logger().level
+        tf_logger.setLevel("ERROR")
+        try:
+            model.save(dest)  # TensorFlow SavedModel directory
+        finally:
+            tf_logger.setLevel(level)
         info = {
             "backbone": backbone,
             "dim": args.dim,
