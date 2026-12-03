@@ -1,0 +1,30 @@
+# Blender Foundation open movies (Creative Commons Attribution).
+#
+#   python tools/dataset.py download
+#   python tools/dataset.py clips data/raw/big_buck_bunny data/raw/tears_of_steel data/raw/elephants_dream
+#   python tools/build_model.py MobileNetV3Large
+#   python pipeline/run_local.py experiments/blender.yaml
+#
+# Two films are stored; Elephants Dream is kept out of the store so the test
+# also checks that unknown videos are answered "unknown".
+# Paths are relative to the root folder (the repository by default).
+name: blender
+model: models/MobileNetV3Large
+
+train:
+  videos:
+    - data/raw/big_buck_bunny
+    - data/raw/tears_of_steel
+  frame_rate: 1
+  qscale: 10
+
+test:
+  trained:
+    - data/test/big_buck_bunny__*
+    - data/test/tears_of_steel__*
+  not_trained:
+    - data/test/elephants_dream__*
+    - data/raw/elephants_dream          # the full film: exercises long-video sampling
+  frame_rate: 0.5
+  qscale: 10
+  predict: predict/vote_with_distance.py

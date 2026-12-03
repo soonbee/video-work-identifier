@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "siselector"
+version = "0.1.0"
+description = "Similar Image Selector: identify the video a frame comes from by embedding similarity"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE.txt"]
+requires-python = ">=3.9,<3.12"
+dependencies = [
+    "tensorflow==2.15.1",
+    "faiss-cpu==1.8.0.post1",
+    "numpy>=1.26,<2",
+    "Pillow>=10.3.0",
+    "ffmpeg-python~=0.2.0",
+]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Keras 2.15 calls random.randint with a float while saving a model (tests/test_model.py).
+# It comes from the pinned TensorFlow, not from siselector; drop this when TF is upgraded.
+filterwarnings = [
+    "ignore:non-integer arguments to randrange:DeprecationWarning:random",
+]

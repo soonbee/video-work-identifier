@@ -1,0 +1,40 @@
+# Data, models and pipeline outputs: recreate them with docs/getting-started.md
+/data/
+/models/
+/reports/
+/_archive/
+wip__*/
+
+# Media and binary artifacts
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.m4v
+*.jpg
+*.png
+*.pkl
+*.idx
+*.tar
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+
+# Local settings and secrets
+.env
+.env.*
+.claude/settings.local.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

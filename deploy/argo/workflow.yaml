@@ -1,0 +1,173 @@
+# Run an experiment spec on Kubernetes with Argo Workflows.
+#
+#   argo submit deploy/argo/workflow.yaml \
+#     -p spec=/app/experiments/blender.yaml -p pvc=<your-pvc> -p image=<registry>/siselector-pipeline:latest
+#
+# The PVC is mounted at data-root and plays the role of the repository folder
+# in a local run: it must hold models/ and data/raw (and data/test) as described
+# in docs/getting-started.md. Outputs (data/interim, data/processed, reports)
+# are written back to it. See docs/argo.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: siselector-experiment-
+spec:
+  entrypoint: main
+  # serviceAccountName: <service-account>   # if your Argo installation needs one
+  arguments:
+    parameters:
+      - name: spec          # inside the image (/app/experiments/...) or on the volume (absolute path)
+        value: /app/experiments/smoke.yaml
+      - name: image
+        value: siselector-pipeline:latest
+      - name: pvc
+        value: siselector-data
+      - name: data-root
+        value: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: "{{workflow.parameters.pvc}}"
+
+  templates:
+    - name: main
+      parallelism: 4
+      steps:
+        - - name: plan-video-to-frame
+            template: plan
+            arguments: {parameters: [{name: stage, value: video-to-frame}]}
+        - - name: video-to-frame
+            template: video-to-frame
+            withParam: "{{steps.plan-video-to-frame.outputs.result}}"
+            arguments:
+              parameters:
+                - {name: source, value: "{{item.source}}"}
+                - {name: dest, value: "{{item.dest}}"}
+                - {name: frame-rate, value: "{{item.frame_rate}}"}
+                - {name: qscale, value: "{{item.qscale}}"}
+
+        - - name: plan-frame-to-vector
+            template: plan
+            arguments: {parameters: [{name: stage, value: frame-to-vector}]}
+        - - name: frame-to-vector
+            template: frame-to-vector
+            withParam: "{{steps.plan-frame-to-vector.outputs.result}}"
+            arguments:
+              parameters:
+                - {name: source, value: "{{item.source}}"}
+                - {name: dest, value: "{{item.dest}}"}
+                - {name: model, value: "{{item.model}}"}
+
+        - - name: plan-merge-vectors
+            template: plan
+            arguments: {parameters: [{name: stage, value: merge-vectors}]}
+        - - name: merge-vectors
+            template: merge-vectors
+            withParam: "{{steps.plan-merge-vectors.outputs.result}}"
+            arguments:
+              parameters:
+                - {name: sources, value: "{{item.sources}}"}
+                - {name: dest, value: "{{item.dest}}"}
+
+        - - name: plan-evaluate
+            template: plan
+            arguments: {parameters: [{name: stage, value: evaluate}]}
+        - - name: evaluate
+            template: evaluate
+            withParam: "{{steps.plan-evaluate.outputs.result}}"
+            arguments:
+              parameters:
+                - {name: trained, value: "{{item.trained}}"}
+                - {name: not-trained, value: "{{item.not_trained}}"}
+                - {name: model, value: "{{item.model}}"}
+                - {name: store, value: "{{item.store}}"}
+                - {name: predict, value: "{{item.predict}}"}
+                - {name: dest, value: "{{item.dest}}"}
+                - {name: frame-rate, value: "{{item.frame_rate}}"}
+                - {name: qscale, value: "{{item.qscale}}"}
+
+    # Prints the jobs of one stage as a JSON list (pipeline/plan.py).
+    - name: plan
+      inputs:
+        parameters:
+          - name: stage
+      script:
+        image: "{{workflow.parameters.image}}"
+        imagePullPolicy: IfNotPresent
+        command: [sh]
+        source: |
+          python /app/pipeline/plan.py "{{workflow.parameters.spec}}" \
+            --root "{{workflow.parameters.data-root}}" --stage "{{inputs.parameters.stage}}"
+        volumeMounts:
+          - {name: data, mountPath: "{{workflow.parameters.data-root}}"}
+
+    - name: video-to-frame
+      inputs:
+        parameters: [{name: source}, {name: dest}, {name: frame-rate}, {name: qscale}]
+      container:
+        image: "{{workflow.parameters.image}}"
+        imagePullPolicy: IfNotPresent
+        command: [python, /app/pipeline/video_to_frame.py]
+        args:
+          - --source={{inputs.parameters.source}}
+          - --dest={{inputs.parameters.dest}}
+          - --frame-rate={{inputs.parameters.frame-rate}}
+          - --qscale={{inputs.parameters.qscale}}
+          - --skip-if-exist
+        volumeMounts:
+          - {name: data, mountPath: "{{workflow.parameters.data-root}}"}
+
+    - name: frame-to-vector
+      inputs:
+        parameters: [{name: source}, {name: dest}, {name: model}]
+      container:
+        image: "{{workflow.parameters.image}}"
+        imagePullPolicy: IfNotPresent
+        command: [python, /app/pipeline/frame_to_vector.py]
+        args:
+          - --source={{inputs.parameters.source}}
+          - --dest={{inputs.parameters.dest}}
+          - --model={{inputs.parameters.model}}
+          - --skip-if-exist
+        volumeMounts:
+          - {name: data, mountPath: "{{workflow.parameters.data-root}}"}
+
+    - name: merge-vectors
+      inputs:
+        parameters: [{name: sources}, {name: dest}]
+      container:
+        image: "{{workflow.parameters.image}}"
+        imagePullPolicy: IfNotPresent
+        command: [python, /app/pipeline/merge_vectors.py]
+        args:
+          - --sources={{inputs.parameters.sources}}
+          - --dest={{inputs.parameters.dest}}
+        volumeMounts:
+          - {name: data, mountPath: "{{workflow.parameters.data-root}}"}
+
+    - name: evaluate
+      inputs:
+        parameters:
+          - {name: trained}
+          - {name: not-trained}
+          - {name: model}
+          - {name: store}
+          - {name: predict}
+          - {name: dest}
+          - {name: frame-rate}
+          - {name: qscale}
+      container:
+        image: "{{workflow.parameters.image}}"
+        imagePullPolicy: IfNotPresent
+        command: [python, /app/pipeline/evaluate.py]
+        args:
+          - --trained={{inputs.parameters.trained}}
+          - --not-trained={{inputs.parameters.not-trained}}
+          - --model={{inputs.parameters.model}}
+          - --store={{inputs.parameters.store}}
+          - --predict={{inputs.parameters.predict}}
+          - --dest={{inputs.parameters.dest}}
+          - --frame-rate={{inputs.parameters.frame-rate}}
+          - --qscale={{inputs.parameters.qscale}}
+        volumeMounts:
+          - {name: data, mountPath: "{{workflow.parameters.data-root}}"}
