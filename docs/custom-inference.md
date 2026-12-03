@@ -1,57 +1,59 @@
-# 판정 로직 바꾸기
+**English** | [한국어](custom-inference.ko.md)
 
-store에서 검색하면 프레임마다 "가장 비슷한 저장 프레임"과 "얼마나 비슷한지(거리)"만 알려 줍니다. 이 결과들을 모아 **"그래서 이 영상은 무엇인가"를 정하는 방법은 상황마다 달라야 합니다.** 영상 종류마다 장면 구성이 다르고, 영상이 변형되는 방식도 다르고, "잘못 맞혔다고 하는 것"과 "맞는데 놓치는 것" 중 어느 쪽이 더 곤란한지도 다르기 때문입니다.
+# Custom decision logic
 
-그래서 이 부분을 쉽게 바꿀 수 있도록 두 곳을 열어 두었습니다.
+A store search only tells you, for each frame, "the most similar saved frame" and "how similar it is (distance)". **How to combine these results into "so which video is this?" should differ from case to case.** Each kind of video has different scenes, videos get altered in different ways, and in some cases a wrong answer is worse than a missed one, while in others it is the opposite.
 
-| 바꿀 수 있는 곳 | 위치 | 언제 쓰나요 |
+So two places are left open for you to change easily.
+
+| What you can change | Where | When to use it |
 |---|---|---|
-| **판정 방법 (predict)** | `predict/*.py` | 프레임별 검색 결과로 최종 답을 정하는 방법만 바꿀 때. 파이프라인 평가와 inference 예제 모두에서 쓰임 |
-| **추론 예제 (inference)** | `inference/example/identify.py` | 영상의 어느 부분을 볼지, 언제 멈출지까지 바꿀 때. 서버나 배치 작업을 만들 때 출발점 |
+| **Decision rule (predict)** | `predict/*.py` | To change only how the final answer is chosen from per-frame search results. Used by both the pipeline evaluation and the inference example |
+| **Inference example** | `inference/example/identify.py` | To also change which parts of a video to look at and when to stop. A starting point for a server or batch job |
 
-## 1. 판정 방법 만들기
+## 1. Write a decision rule
 
-판정 방법은 `predict(results)` 함수 하나가 들어 있는 `.py` 파일입니다.
+A decision rule is a `.py` file with one `predict(results)` function.
 
 ```python
 # predict/my_rule.py
 def predict(results):
-    """results: [(metadata, distance), ...]  뽑은 프레임 1장당 1개
-    돌려줄 값: 맞다고 판단한 영상의 id. 모르는 영상이면 None"""
+    """results: [(metadata, distance), ...]  one per extracted frame
+    return: the ID of the video you decide on, or None for an unknown video"""
     ...
 ```
 
-- `metadata`: 매칭된 저장 프레임의 정보입니다.
-  - `metadata["work"]`: 그 영상의 `metadata.yaml` 내용(id, title 등)
-  - `metadata["frame"]`: 몇 번째 프레임인지(number), 몇 초쯤인지(time)
-  - 그 밖에 `metadata["file"]`(영상 정보), `metadata["model"]`(모델 이름)
-- `distance`: 두 프레임이 얼마나 다른지 나타내는 값(제곱 L2 거리)입니다. **작을수록 비슷합니다.**
-- `siselector`의 `vote()`, `summarize()`를 가져다 써도 됩니다.
+- `metadata`: information about the matched saved frame.
+  - `metadata["work"]`: the contents of that video's `metadata.yaml` (id, title, etc.)
+  - `metadata["frame"]`: which frame it is (number) and roughly when (time, in seconds)
+  - also `metadata["file"]` (video information) and `metadata["model"]` (model name)
+- `distance`: how different the two frames are (squared L2 distance). **Smaller means more similar.**
+- You can use `vote()` and `summarize()` from `siselector`.
 
-예제가 두 개 들어 있습니다.
+Two examples are included.
 
-| 파일 | 판정 방법 |
+| File | Rule |
 |---|---|
-| `predict/majority_vote.py` | 프레임의 70%보다 많이 같은 영상을 가리키면 그 영상으로 판정 |
-| `predict/vote_with_distance.py` | 위 조건에 더해, 그 프레임들의 평균 거리가 200보다 작아야 함. 다른 함수 없이 처음부터 작성해서 복사해 고치기 좋음 |
+| `predict/majority_vote.py` | If more than 70% of frames point to the same video, answer that video |
+| `predict/vote_with_distance.py` | As above, and the mean distance of those frames must also be below 200. Written from scratch without helper functions, so it is easy to copy and edit |
 
-설정 파일(spec)의 `test.predict`에 파일 경로를 적고, 평가 단계만 다시 돌리면 됩니다.
+Put the file path in `test.predict` of the settings file (spec), and run only the evaluate stage again.
 
 ```bash
 python pipeline/run_local.py experiments/blender.yaml --stages evaluate
 ```
 
-## 2. 조정 예: Blender 실험
+## 2. Tuning example: the Blender experiment
 
-[시작하기](getting-started.md)의 Blender 실험 결과(`reports/blender/results.csv`)를 보면, 두 그룹의 값이 이렇게 나옵니다(MobileNetV3Large).
+In the results of the Blender experiment from [Getting started](getting-started.md) (`reports/blender/results.csv`), the two groups look like this (MobileNetV3Large).
 
-| 그룹 | top_ratio (가장 많이 가리킨 영상의 비율) | top_mean_distance (그 평균 거리) |
+| Group | top_ratio (share of frames pointing to the top video) | top_mean_distance (their mean distance) |
 |---|---|---|
-| 등록한 영상의 클립 (16개) | 0.933 ~ 1.0 | 31 ~ 258 |
-| 등록하지 않은 영상 (9개) | 0.5 ~ 0.867 | 226 ~ 299 |
+| Clips of registered videos (16) | 0.933 – 1.0 | 31 – 258 |
+| Unregistered videos (9) | 0.5 – 0.867 | 226 – 299 |
 
-- **거리로는 두 그룹이 잘 나뉘지 않습니다.** 범위가 겹칩니다. 레터박스 클립은 검은 띠 때문에 원본과 달라 보여서 거리가 커집니다. 그래서 `vote_with_distance`(거리 200 미만)는 등록하지 않은 영상을 모두 걸러내지만, 레터박스 클립 3개를 놓칩니다.
-- **비율로는 깔끔하게 나뉩니다.** 등록한 영상은 0.93 이상이고, 등록하지 않은 영상은 0.87 이하입니다. 그렇다면 비율 기준을 높이는 쪽이 낫습니다.
+- **Distance does not separate the two groups well.** The ranges overlap. Letterbox clips look different from the original because of the black borders, so their distance is larger. As a result, `vote_with_distance` (distance below 200) rejects all unregistered videos but misses 3 letterbox clips.
+- **The ratio separates them cleanly.** Registered videos are 0.93 or higher, unregistered videos 0.87 or lower. So raising the ratio threshold is the better choice.
 
 ```python
 # predict/ratio90.py
@@ -61,24 +63,24 @@ def predict(results):
     return vote(results, min_ratio=0.9)
 ```
 
-| 판정 방법 | 등록한 영상 | 등록하지 않은 영상 | 전체 |
+| Decision rule | Registered videos | Unregistered videos | Total |
 |---|---|---|---|
-| `majority_vote` (비율 0.7) | 100% | 55.6% | 84.0% |
-| `vote_with_distance` (비율 0.7, 거리 200 미만) | 81.2% | 100% | 88.0% |
-| `ratio90` (비율 0.9) | 100% | 100% | **100%** |
+| `majority_vote` (ratio 0.7) | 100% | 55.6% | 84.0% |
+| `vote_with_distance` (ratio 0.7, distance below 200) | 81.2% | 100% | 88.0% |
+| `ratio90` (ratio 0.9) | 100% | 100% | **100%** |
 
-> 테스트 영상 25개만 보고 정한 값이라, 이 클립들에만 잘 맞는 값일 수 있습니다(과적합). 실제로 쓰기 전에 조정에 쓰지 않은 영상과 클립으로 다시 확인하세요. 예를 들어 `tools/dataset.py clips --seed 1`로 다른 위치의 클립을 만들거나 Sintel을 추가해 보세요.
+> This value was chosen by looking at only 25 test videos, so it may fit just these clips (overfitting). Before real use, check it again with videos and clips that were not used for tuning. For example, make clips at other positions with `tools/dataset.py clips --seed 1`, or add Sintel.
 
-이 밖에 시도해 볼 만한 방법들입니다.
+Other ideas worth trying:
 
-- **1등과 2등의 차이**: 가장 많이 가리킨 영상과 두 번째 영상의 표 차이가 클 때만 인정합니다.
-- **시간 순서**: 확인할 영상의 프레임 순서대로, 매칭된 저장 프레임의 시각(`frame.time`)도 늘어나면 같은 장면일 가능성이 높습니다.
-- **후보 여러 개 보기**: `store.search_k(vector, k=5)`로 프레임마다 비슷한 후보를 5개씩 받아 점수를 매깁니다. 판정 방법(predict)은 1등 결과만 받으므로, 이 방식은 inference 예제를 고쳐서 만들어야 합니다.
-- **묶음 먼저 판정하기**: 시리즈처럼 비슷한 영상끼리 묶여 있다면, `metadata.yaml`에 묶음 이름(예: `series`)을 적습니다. 먼저 묶음으로 투표하고, 그 안에서 영상을 고릅니다(`vote(results, key=...)`).
+- **Gap between first and second**: accept the answer only when the top video has many more votes than the second.
+- **Time order**: if the matched saved frames' times (`frame.time`) also increase as the frames of the checked video go forward, it is likely the same scene.
+- **Look at several candidates**: get 5 similar candidates per frame with `store.search_k(vector, k=5)` and score them. A decision rule (predict) receives only the top result, so this has to be built by editing the inference example.
+- **Decide the group first**: if similar videos come in groups such as a series, write the group name (e.g. `series`) in `metadata.yaml`. Vote on the group first, then pick a video inside it (`vote(results, key=...)`).
 
-## 3. 추론 예제 고치기
+## 3. Edit the inference example
 
-`inference/example/identify.py`는 영상을 넣으면 판정 결과를 출력하는 독립 스크립트입니다. 파이프라인과 같은 `siselector` 패키지를 쓰므로 웹 서버나 배치 작업으로 옮기기 쉽습니다.
+`inference/example/identify.py` is a standalone script that takes videos and prints the decision. It uses the same `siselector` package as the pipeline, so it is easy to move into a web server or batch job.
 
 ```bash
 python inference/example/identify.py \
@@ -91,35 +93,35 @@ data/test/big_buck_bunny__crop__1: big_buck_bunny  (15 frames, 0.3s)
     big_buck_bunny: 15 frames, mean distance 59.8
 ```
 
-파일 안에서 `CUSTOMIZE`라고 표시된 부분을 고치면 됩니다.
+Edit the parts marked `CUSTOMIZE` in the file.
 
-| 이름 | 내용 |
+| Name | Contents |
 |---|---|
-| `SAMPLING`, `FRAME_RATE` | 영상의 어느 구간을 볼지, 1초에 몇 장을 뽑을지. `SamplingPolicy(clip_length, ratios, long_offsets, ...)` |
-| `decide()`, `MIN_RATIO`, `MAX_DISTANCE`, `MIN_FRAMES` | 판정 방법. `--predict 파일`을 주면 그 파일의 `predict()`를 대신 씁니다 |
-| `--strategy` | `full`: 모든 구간을 다 본 뒤 판정합니다. `early-stop`: 구간을 하나 볼 때마다 판정해 보고, 확실해지면 바로 멈춥니다. 긴 영상에서 빠릅니다 |
-| `--json` | 결과를 JSON 한 줄씩 출력합니다. 다른 프로그램과 연결할 때 씁니다 |
+| `SAMPLING`, `FRAME_RATE` | Which parts of the video to look at and how many pictures per second. `SamplingPolicy(clip_length, ratios, long_offsets, ...)` |
+| `decide()`, `MIN_RATIO`, `MAX_DISTANCE`, `MIN_FRAMES` | The decision rule. With `--predict FILE`, that file's `predict()` is used instead |
+| `--strategy` | `full`: look at all parts, then decide. `early-stop`: try to decide after each part and stop as soon as the answer is clear. Faster for long videos |
+| `--json` | Print results as one JSON line each. For connecting to other programs |
 
-예를 들어 2분짜리 가짜 영상을 `early-stop`으로 돌리면, 프레임 20장 대신 5장만 보고 답합니다.
+For example, running a 2-minute fake video with `early-stop` gives an answer after 5 frames instead of 20.
 
-### 영상 길이별로 보는 구간
+### Which parts of a video are checked
 
-등록할 때는 영상 전체에서 1초마다 한 장씩 뽑으므로 길이 제한이 없습니다. 확인할 때는 속도를 위해 영상 전체를 보지 않고, 길이에 따라 몇 군데만 봅니다. 기본값(`SamplingPolicy()`)은 다음과 같습니다. 파이프라인의 평가 단계와 inference 예제가 같은 규칙을 씁니다.
+When registering, one picture is taken every second from the whole video, so there is no length limit. When checking, the whole video is not used, for speed; only a few parts are looked at, depending on the length. The defaults (`SamplingPolicy()`) are below. The pipeline's evaluate stage and the inference example use the same rule.
 
-| 영상 길이 | 보는 구간 | 설정 이름 |
+| Video length | Parts checked | Setting |
 |---|---|---|
-| 40초 미만 | 전체 | `short_video=40` |
-| 40초 ~ 약 37분 | 20%, 40%, 60%, 80% 지점에서 각 10초 | `ratios`, `clip_length=10` |
-| 약 37분 이상 | 15분, 20분, 25분, 30분 지점에서 각 10초 | `long_video=2200`, `long_offsets` |
+| under 40 seconds | the whole video | `short_video=40` |
+| 40 seconds to about 37 minutes | 10 seconds each at 20%, 40%, 60% and 80% | `ratios`, `clip_length=10` |
+| about 37 minutes or longer | 10 seconds each at 15, 20, 25 and 30 minutes | `long_video=2200`, `long_offsets` |
 
-긴 영상에서는 다음 두 가지를 조심하세요.
+Watch out for two things with long videos.
 
-- **긴 영상은 앞쪽 30분 근처만 봅니다.** 2시간짜리 영상도 15~30분 구간만 확인합니다. 등록한 장면이 그 밖에만 있다면 `long_offsets`를 영상 전체에 고르게 퍼지도록 바꾸세요(예: `ratios`처럼 비율로 지정).
-- **긴 영상의 일부에만 등록한 장면이 있으면** 표가 갈려서 "모름"이 나오기 쉽습니다. 여러 영상을 이어 붙인 모음 영상이 그런 경우입니다. 이럴 때는 보는 구간을 늘리고, 판정 기준(`MIN_RATIO`)을 낮추거나, 구간별로 따로 판정하도록 `decide()`를 바꾸세요.
+- **Long videos are only checked around the first 30 minutes.** Even a 2-hour video is checked only between 15 and 30 minutes. If registered scenes appear only outside that range, change `long_offsets` to spread evenly over the whole video (for example, as ratios like `ratios`).
+- **If only part of a long video contains registered scenes**, the votes split and "unknown" is likely. Compilation videos made of several videos are a typical case. Then look at more parts, lower the threshold (`MIN_RATIO`), or change `decide()` to decide for each part separately.
 
-## 4. 다른 곳으로 옮기기
+## 4. Move it elsewhere
 
-`identify.py`의 핵심은 몇 줄뿐입니다.
+The core of `identify.py` is only a few lines.
 
 ```python
 selector = SimilarImageSelector(FeaturePointsModel(model_dir), TaggedVectorStore(store_pkl))
@@ -127,4 +129,4 @@ frames = sample_frames(video, tmp_dir, fps=0.5)
 work_id = predict(selector.search_many(frames))
 ```
 
-웹 서버라면 모델과 store는 서버가 시작될 때 한 번만 불러옵니다. 요청이 올 때마다 아래 두 줄만 실행하면 됩니다. 업로드된 이미지는 `selector.search(BytesIO(data))`처럼 파일로 저장하지 않고 바로 검색할 수 있습니다.
+In a web server, load the model and store once when the server starts. For each request, run only the last two lines. Uploaded images can be searched directly without saving them to a file, as in `selector.search(BytesIO(data))`.
